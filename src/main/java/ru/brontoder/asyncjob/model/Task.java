@@ -27,6 +27,9 @@ public class Task {
     @Column(name = "duration", nullable = false)
     private long duration;
 
+    @Column(name = "content_hash", nullable = false, length = 64, updatable = false)
+    private String contentHash;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false)
     private TaskStatus status;
@@ -54,10 +57,11 @@ public class Task {
     private Long version;
 
     // Конструктор с бизнес-правилом оставляем вручную: новая задача всегда NEW с прогрессом 0.
-    public Task(UUID eventId, String name, long duration) {
+    public Task(UUID eventId, String name, long duration, String contentHash) {
         this.eventId = eventId;
         this.name = name;
         this.duration = duration;
+        this.contentHash = contentHash;
         this.status = TaskStatus.NEW;
         this.progress = 0;
         this.createdAt = Instant.now();
