@@ -32,3 +32,6 @@ spring:
     listener:
       ack-mode: record
       concurrency: 3
+worker:
+    pool:
+      size: 2

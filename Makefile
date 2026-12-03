@@ -1,4 +1,4 @@
-.PHONY: up down logs build test topics ui
+.PHONY: up down logs build test topics ui send-task
 
 up:
 	docker compose up -d --build --wait
