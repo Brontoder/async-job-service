@@ -35,3 +35,6 @@ spring:
 worker:
     pool:
       size: 2
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
