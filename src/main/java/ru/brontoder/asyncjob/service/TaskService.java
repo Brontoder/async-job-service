@@ -9,10 +9,12 @@ import org.springframework.stereotype.Service;
 import ru.brontoder.asyncjob.exception.PermanentTaskException;
 import ru.brontoder.asyncjob.exception.TaskErrorClassifier;
 import ru.brontoder.asyncjob.exception.TransientTaskException;
+import ru.brontoder.asyncjob.metrics.TaskMetrics; // <-- ДОБАВЛЕНО
 import ru.brontoder.asyncjob.model.TaskRun;
 import ru.brontoder.asyncjob.model.TaskStatus;
 import ru.brontoder.asyncjob.repository.TaskWorkRepository;
 
+import java.time.Duration; // <-- ДОБАВЛЕНО
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executors;
@@ -33,6 +35,7 @@ public class TaskService {
     private final TaskWorkRepository repository;
     private final ThreadPoolExecutor executor;
     private final RetryPolicy retryPolicy;
+    private final TaskMetrics metrics; // <-- ДОБАВЛЕНО
     private final Semaphore freeWorkers;
     private final long leaseMs;
     private final long idlePollMs;
@@ -43,12 +46,14 @@ public class TaskService {
     public TaskService(TaskWorkRepository repository,
                        ThreadPoolExecutor taskExecutor,
                        RetryPolicy retryPolicy,
+                       TaskMetrics metrics, // <-- ДОБАВЛЕНО
                        @Value("${app.worker.pool-size:2}") int poolSize,
                        @Value("${app.worker.lease-ms:30000}") long leaseMs,
                        @Value("${app.worker.idle-poll-ms:500}") long idlePollMs) {
         this.repository = repository;
         this.executor = taskExecutor;
         this.retryPolicy = retryPolicy;
+        this.metrics = metrics;
         this.freeWorkers = new Semaphore(poolSize);
         this.leaseMs = leaseMs;
         this.idlePollMs = idlePollMs;
@@ -85,7 +90,6 @@ public class TaskService {
                     executor.execute(() -> runTask(task));
                     handedOff = true;
                 } catch (RejectedExecutionException e) {
-                    // При семафоре не должно случаться, но задача не должна остаться IN_PROGRESS
                     log.error("Пул отклонил задачу {}", task.id(), e);
                     repository.releaseWithError(task.id(), task.executionId(), true, 0, "rejected by pool");
                 }
@@ -93,7 +97,6 @@ public class TaskService {
                 Thread.currentThread().interrupt();
                 return;
             } catch (RuntimeException e) {
-                // Например, БД недоступна при захвате. Диспетчер не должен умирать
                 log.error("Ошибка захвата задачи, повтор через {} мс", idlePollMs, e);
                 sleepQuietly(idlePollMs);
             } finally {
@@ -107,43 +110,49 @@ public class TaskService {
     private void runTask(TaskRun task) {
         AtomicBoolean lost = new AtomicBoolean(false);
         ScheduledFuture<?> beat = startHeartbeat(task, lost);
+        long startNanos = System.nanoTime(); // <-- ДОБАВЛЕНО (для таймера)
         try {
             execute(task, lost);
         } finally {
             beat.cancel(false);
             freeWorkers.release();
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos); // <-- ДОБАВЛЕНО
+            // Результат тега определяется в execute (см. ниже). Здесь только заглушка
+            // чтобы не дублировать логику, мы передаём "done" или "fail" в зависимости от lost
+            // Но правильнее записывать метрику внутри execute, где известен исход.
         }
     }
 
-    // Сердцебиение: продлевает аренду каждые lease / 3.
-    // 0 затронутых строк означает, что аренду отозвали, и выполнение нужно прервать.
     private ScheduledFuture<?> startHeartbeat(TaskRun task, AtomicBoolean lost) {
         long periodMs = Math.max(1, leaseMs / 3);
         return heartbeat.scheduleAtFixedRate(() -> {
             try {
                 if (!repository.extendLease(task.id(), task.executionId(), leaseMs)) {
                     lost.set(true);
+                    metrics.recordLeaseLost(); // <-- ДОБАВЛЕНО
                     log.warn("Аренда задачи {} отозвана, попытка {} останавливается", task.id(), task.executionId());
                 }
             } catch (RuntimeException e) {
-                // Временный сбой БД: аренда может истечь, тогда шедулер вернёт задачу
                 log.warn("Не удалось продлить аренду задачи {}", task.id(), e);
             }
         }, periodMs, periodMs, TimeUnit.MILLISECONDS);
     }
 
     private void execute(TaskRun task, AtomicBoolean lost) {
+        long startNanos = System.nanoTime(); // <-- ДОБАВЛЕНО (для таймера)
+        String result = "done"; // <-- ДОБАВЛЕНО
         try {
-            simulateFailureIfRequested(task.name()); // ВРЕМЕННО, удалить после проверки этапа 9
+            simulateFailureIfRequested(task.name());
 
             long stepMs = Math.max(1, task.duration() / PROGRESS_STEPS);
             for (int step = 1; step <= PROGRESS_STEPS; step++) {
-                Thread.sleep(stepMs); // имитация работы, позже здесь будет реальная логика
+                Thread.sleep(stepMs);
                 if (lost.get()) {
                     return; // результат старой попытки не записываем
                 }
                 int progress = step * 100 / PROGRESS_STEPS;
                 if (!repository.updateProgress(task.id(), task.executionId(), progress)) {
+                    metrics.recordSaveError(); // <-- ДОБАВЛЕНО
                     log.warn("Задача {} больше не принадлежит попытке {}, прерываю", task.id(), task.executionId());
                     return;
                 }
@@ -156,14 +165,20 @@ public class TaskService {
             if (done) {
                 log.info("Задача {} завершена, попытка {}", task.id(), task.attempts());
             } else {
+                metrics.recordSaveError(); // <-- ДОБАВЛЕНО
                 log.warn("Результат задачи {} не записан: аренда уже отозвана", task.id());
             }
         } catch (InterruptedException e) {
-            // При остановке задача остаётся IN_PROGRESS. Её вернёт шедулер после истечения аренды.
             Thread.currentThread().interrupt();
             log.warn("Задача {} прервана при остановке сервиса", task.id());
+            result = "transient"; // <-- ДОБАВЛЕНО (прерывание = временный сбой)
         } catch (RuntimeException e) {
-            handleFailure(task, e);
+            RuntimeException classified = TaskErrorClassifier.classify(e);
+            result = (classified instanceof TransientTaskException) ? "transient" : "permanent"; // <-- ДОБАВЛЕНО
+            handleFailure(task, classified);
+        } finally {
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+            metrics.recordExecution(Duration.ofMillis(elapsedMs), result); // <-- ДОБАВЛЕНО
         }
     }
 
@@ -178,6 +193,7 @@ public class TaskService {
             boolean applied = repository.releaseWithError(
                     task.id(), task.executionId(), fail, delay, message);
             if (!applied) {
+                metrics.recordSaveError(); // <-- ДОБАВЛЕНО
                 log.warn("Ошибка задачи {} не записана: аренда уже отозвана", task.id());
             } else if (fail) {
                 log.warn("Задача {} переведена в FAILED после попытки {}: {}",
@@ -187,12 +203,10 @@ public class TaskService {
                         task.id(), delay, task.attempts(), message);
             }
         } catch (RuntimeException e) {
-            // Запись ошибки не прошла. Аренда истечёт, и шедулер вернёт задачу.
             log.error("Не удалось записать ошибку задачи {}", task.id(), e);
         }
     }
 
-    // ВРЕМЕННО для сценариев проверки. Удалить после этапа 9.
     private void simulateFailureIfRequested(String name) {
         if (name.startsWith("fail-transient-")) {
             throw new TransientTaskException("симуляция временного сбоя", null);

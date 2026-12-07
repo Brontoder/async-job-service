@@ -8,10 +8,24 @@ spring:
     url: jdbc:postgresql://localhost:5433/asyncjob
     username: asyncjob
     password: asyncjob
+    hikari:
+      pool-name: task-service-pool
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 5000
+      idle-timeout: 300000
+      max-lifetime: 1200000
+      validation-timeout: 3000
+      leak-detection-threshold: 60000
+      register-mbeans: true
   jpa:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
   flyway:
     enabled: true
   kafka:
@@ -43,3 +57,26 @@ app:
 springdoc:
   swagger-ui:
     path: /swagger-ui.html
+
+# --- НОВЫЙ БЛОК ДЛЯ МОНИТОРИНГА И HEALTH CHECK ---
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,metrics  # Открываем эндпоинты
+  endpoint:
+    health:
+      show-details: never                   # Не показывать детали в /actuator/health (безопасность)
+      probes:
+        enabled: true                       # Включаем /actuator/health/liveness и /readiness
+      group:
+        liveness:
+          include: livenessState            # Liveness не проверяет БД
+        readiness:
+          include: readinessState,taskDatabase # Readiness проверяет БД
+  health:
+    db:
+      enabled: false                        # Отключаем стандартную проверку БД (чтобы не дублировать)
+  metrics:
+    tags:
+      application: task-service             # Тег для всех метрик (удобно в Grafana)

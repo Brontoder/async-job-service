@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit;
 public class WorkerConfig {
 
     @Bean(destroyMethod = "") // закрытием пула управляет TaskService, второго владельца быть не должно
-    public ThreadPoolExecutor taskExecutor(@Value("${worker.pool.size:4}") int poolSize) {
+    public ThreadPoolExecutor taskExecutor(@Value("${worker.pool.size:2}") int poolSize) {
         if (poolSize < 1) {
             throw new IllegalArgumentException("worker.pool.size должен быть положительным");
         }
