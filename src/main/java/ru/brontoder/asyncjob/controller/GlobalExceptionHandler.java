@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import ru.brontoder.asyncjob.dto.ErrorResponse;
+import ru.brontoder.asyncjob.exception.TaskNotFailedException;
 import ru.brontoder.asyncjob.exception.TaskNotFoundException;
 
 import java.util.stream.Collectors;
@@ -75,5 +76,11 @@ public class GlobalExceptionHandler {
         log.error("Неожиданная ошибка REST-запроса", ex);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(new ErrorResponse("INTERNAL_ERROR", "Внутренняя ошибка сервиса"));
+    }
+
+    @ExceptionHandler(TaskNotFailedException.class)
+    public ResponseEntity<ErrorResponse> handleTaskNotFailed(TaskNotFailedException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new ErrorResponse("TASK_NOT_FAILED", ex.getMessage()));
     }
 }

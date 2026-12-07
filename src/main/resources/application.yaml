@@ -21,8 +21,6 @@ spring:
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       auto-offset-reset: earliest
-      properties:
-        enable.auto.commit: false
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -32,9 +30,16 @@ spring:
     listener:
       ack-mode: record
       concurrency: 3
-worker:
-    pool:
-      size: 2
+
+app:
+  worker:
+    pool-size: 2
+    lease-ms: 30000
+    idle-poll-ms: 500
+    max-attempts: 3
+    backoff-base-seconds: 2
+    recovery-interval-ms: 10000
+
 springdoc:
   swagger-ui:
     path: /swagger-ui.html

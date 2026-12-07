@@ -56,6 +56,18 @@ public class Task {
     @Column(name = "version", nullable = false)
     private Long version;
 
+    @Column(name = "attempts", nullable = false)
+    private int attempts;
+
+    @Column(name = "lease_until")
+    private Instant leaseUntil;
+
+    @Column(name = "next_retry_at")
+    private Instant nextRetryAt;
+
+    @Column(name = "last_error")
+    private String lastError;
+
     // Конструктор с бизнес-правилом оставляем вручную: новая задача всегда NEW с прогрессом 0.
     public Task(UUID eventId, String name, long duration, String contentHash) {
         this.eventId = eventId;
@@ -65,5 +77,22 @@ public class Task {
         this.status = TaskStatus.NEW;
         this.progress = 0;
         this.createdAt = Instant.now();
+        this.attempts = 0;
+        this.leaseUntil = null;
+        this.nextRetryAt = null;
+        this.lastError = null;
+    }
+
+    public void resetForManualRetry() {
+        this.status = TaskStatus.NEW;
+        this.executionId = null;
+        this.startedAt = null;
+        this.finishedAt = null;
+        this.leaseUntil = null;
+        this.nextRetryAt = null;
+        this.progress = 0;
+        this.result = null;
+        this.lastError = null;
+        this.attempts = 0;
     }
 }
