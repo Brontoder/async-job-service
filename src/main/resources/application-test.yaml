@@ -1,0 +1,11 @@
+spring:
+  kafka:
+    consumer:
+      auto-offset-reset: earliest
+
+app:
+  worker:
+    enabled: false
+    recovery-enabled: false
+  metrics:
+    sampler-enabled: false

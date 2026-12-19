@@ -8,10 +8,11 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import java.util.concurrent.atomic.AtomicLong;
 
 @Component
+@ConditionalOnProperty(name = "app.metrics.sampler-enabled", havingValue = "true", matchIfMissing = true)
 public class TaskQueueSampler {
 
     private static final Logger log = LoggerFactory.getLogger(TaskQueueSampler.class);

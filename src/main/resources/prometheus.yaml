@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 2s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: async-job-app
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: ["app"]        # имя сервиса в compose, DNS вернёт все реплики
+        type: A
+        port: 8081            # server.port приложения
+        refresh_interval: 5s

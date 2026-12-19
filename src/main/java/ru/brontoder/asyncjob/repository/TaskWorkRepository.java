@@ -15,7 +15,8 @@ public class TaskWorkRepository {
 
     private final JdbcClient jdbc;
 
-    // Захват: берём готовую NEW-задачу (время повтора уже наступило), ставим аренду и увеличиваем attempts
+    // Захват: берём готовую NEW-задачу (время повтора уже наступило), ставим аренду и увеличиваем attempts.
+    // attempts увеличивается при каждом захвате, а не при завершении попытки.
     public Optional<TaskRun> captureNext(UUID executionId, long leaseMs) {
         return jdbc.sql("""
                         UPDATE tasks
@@ -49,6 +50,7 @@ public class TaskWorkRepository {
 
     // Продление аренды: вызывается из «сердцебиения» каждые lease / 3.
     // 0 строк означает, что аренду уже отозвали, и выполнение нужно остановить.
+    // version здесь не меняется: продление аренды не меняет состояние задачи для клиента.
     public boolean extendLease(long id, UUID executionId, long leaseMs) {
         return jdbc.sql("""
                         UPDATE tasks
@@ -100,8 +102,8 @@ public class TaskWorkRepository {
                 .update() == 1;
     }
 
-    // Временная ошибка: вернуть в NEW с задержкой, либо FAILED при исчерпании попыток.
-    // Постоянная ошибка передаётся с final = true.
+    // Ошибка выполнения: вернуть в NEW с задержкой (fail = false) либо перевести в FAILED (fail = true).
+    // Попытка уже засчитана при захвате, поэтому этот метод attempts не меняет.
     public boolean releaseWithError(long id, UUID executionId, boolean fail,
                                     long delaySeconds, String lastError) {
         return jdbc.sql("""
@@ -126,7 +128,31 @@ public class TaskWorkRepository {
                 .update() == 1;
     }
 
+    // Возврат в NEW без расхода попытки: задача не начала выполняться (например, пул отклонил её).
+    // attempts уменьшается на 1, потому что захват уже его увеличил. Если решено не декрементировать,
+    // убрать строку attempts и оставить счётчик как число захватов.
+    public boolean releaseUnstarted(long id, UUID executionId, String lastError) {
+        return jdbc.sql("""
+                        UPDATE tasks
+                           SET status        = 'NEW',
+                               execution_id  = NULL,
+                               lease_until   = NULL,
+                               next_retry_at = NULL,
+                               attempts      = GREATEST(attempts - 1, 0),
+                               last_error    = :lastError,
+                               version       = version + 1
+                         WHERE id = :id
+                           AND execution_id = :executionId
+                           AND status = 'IN_PROGRESS'
+                        """)
+                .param("lastError", lastError)
+                .param("id", id)
+                .param("executionId", executionId)
+                .update() == 1;
+    }
+
     // Атомарный отзыв просроченных аренд. Возвращает число отозванных задач.
+    // Задачи, исчерпавшие attempts, переводятся в FAILED, остальные возвращаются в NEW с задержкой.
     public int recoverExpiredLeases(long delaySeconds, int maxAttempts) {
         return jdbc.sql("""
                         UPDATE tasks

@@ -1,0 +1,25 @@
+# Профиль для сквозного e2e-теста с реальными воркерами
+spring:
+  kafka:
+    consumer:
+      auto-offset-reset: earliest
+
+app:
+  worker:
+    enabled: true             # Включаем TaskService (воркеры)
+    recovery-enabled: true    # Включаем LeaseRecoveryScheduler
+    idle-poll-ms: 100         # Быстрый опрос очереди (для теста)
+    lease-ms: 5000            # Короткая аренда (для теста)
+    pool-size: 2              # Пул воркеров
+    max-attempts: 3
+    backoff-base-seconds: 1   # Быстрый backoff (для теста)
+    recovery-interval-ms: 1000
+
+  metrics:
+    sampler-enabled: false    # Сэмплер очереди не нужен в e2e
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,metrics

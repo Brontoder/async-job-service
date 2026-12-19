@@ -7,8 +7,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ru.brontoder.asyncjob.metrics.TaskMetrics; // <-- ДОБАВЛЕНО
 import ru.brontoder.asyncjob.repository.TaskWorkRepository;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 @Component
+@ConditionalOnProperty(name = "app.worker.recovery-enabled", havingValue = "true", matchIfMissing = true)
 public class LeaseRecoveryScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(LeaseRecoveryScheduler.class);
